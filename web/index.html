@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en" data-palette="fjord">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <meta name="referrer" content="no-referrer">
+  <title>Portfolio Atlas · Glass III US</title>
+  <link rel="icon" href="/assets/atlas.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/feature.css">
+  <link rel="stylesheet" href="/glass.css">
+  <link rel="stylesheet" href="/layout-glass.css">
+  <link rel="stylesheet" href="/appearance.css">
+  <link rel="stylesheet" href="/holdings-glass.css">
+  <link rel="stylesheet" href="/latest-session.css">
+  <link rel="stylesheet" href="/session-market.css">
+  <link rel="stylesheet" href="/session-news.css">
+  <link rel="stylesheet" href="/market-pulse.css">
+  <link rel="stylesheet" href="/research-glass.css">
+  <link rel="stylesheet" href="/session-global.css">
+  <link rel="stylesheet" href="/heat-color.css">
+  <link rel="stylesheet" href="/heat-matrix.css">
+  <link rel="stylesheet" href="/portfolio-heatmap.css">
+  <link rel="stylesheet" href="/exchange-heatmap.css">
+  <link rel="stylesheet" href="/us-pages.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <aside class="sidebar" id="sidebar" aria-label="Portfolio navigation"></aside>
+  <div class="nav-scrim" id="nav-scrim" aria-hidden="true" hidden></div>
+  <div class="workspace">
+    <div id="scroll-origin" aria-hidden="true"></div>
+    <header class="topbar" id="topbar"></header>
+    <main id="main" tabindex="-1"><div class="loading" role="status">Loading portfolio snapshot…</div></main>
+  </div>
+  <dialog id="research" class="research" aria-label="Security research"><div id="research-content"></div></dialog>
+  <dialog id="search-dialog" class="search-dialog" aria-label="Search holdings"><div id="search-content"></div></dialog>
+  <dialog id="appearance-dialog" class="appearance-dialog" aria-labelledby="appearance-title"></dialog>
+  <div id="toast" role="status"></div>
+  <script type="module" src="/boot.js"></script>
+</body>
+</html>

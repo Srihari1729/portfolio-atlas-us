@@ -1,0 +1,16 @@
+*
+!/.gitignore
+!/README.md
+!/BROKER.md
+!/*.py
+!/Open Portfolio Atlas.command
+!/Open Portfolio Atlas.bat
+!/web/
+!/web/*.html
+!/web/*.js
+!/web/*.css
+!/web/assets/
+!/web/assets/atlas.svg
+!/web/assets/*.woff2
+!/web/assets/*-OFL.txt
+!/web/assets/lucide-LICENSE.txt

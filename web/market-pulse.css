@@ -1,0 +1,33 @@
+.benchmark-card { container-type: inline-size; }
+.benchmark-card .market-tabs {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(7,minmax(0,1fr));
+  gap: 4px;
+}
+.benchmark-card .market-tabs button { padding: 6px 2px; }
+.benchmark-card .market-tabs button span { font-size: 11px; }
+.pulse-quote {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 16px var(--content-gutter,var(--panel-space)) 9px;
+}
+.pulse-instrument { font-size: 12px; font-weight: 650; color: var(--muted); }
+.benchmark-card .pulse-quote .chart-headline { padding: 0; gap: 7px; }
+.benchmark-card .pulse-quote .chart-headline b { line-height: 1.25; }
+.pulse-change { display: grid; justify-items: end; gap: 2px; }
+.pulse-change strong { font-size: 17px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.pulse-change small { font-size: 11px; color: var(--muted); }
+.pulse-ranges { padding: 0 var(--content-gutter,var(--panel-space)) 6px; }
+.pulse-ranges .seg { display: inline-flex; flex-wrap: wrap; max-width: 100%; }
+.pulse-ranges .seg button { min-height: 28px; }
+.benchmark-card .pulse-foot { display: grid; gap: 4px; line-height: 1.4; }
+.pulse-dates { color: var(--ink); font-variant-numeric: tabular-nums; }
+.pulse-foot a { text-decoration: underline; text-underline-offset: 2px; }
+@container (max-width: 515px) {
+  .benchmark-card .market-tabs { grid-template-columns: repeat(4,minmax(0,1fr)); }
+  .pulse-ranges .seg { width: 100%; }
+  .pulse-ranges .seg button { flex: 1 1 auto; padding-inline: 3px; }
+}

@@ -1,0 +1,35 @@
+/* US research and connection controls use the standard Glass III surfaces. */
+.us-page .card {margin-bottom:var(--section-gap);padding:var(--panel-space);min-width:0}
+.us-page .card-head {margin:0 0 16px;padding:0}
+.us-page .page-head {margin-bottom:var(--section-gap)}
+.us-page p {line-height:1.55}
+.us-page .note,.us-page .us-help,.us-page .empty,.us-page .company,.us-page .researchcount,.us-page .kicker,.us-page .chartfoot {color:var(--muted);font-size:12px}
+.us-page .note {margin-top:12px}.us-page .company {display:block;white-space:normal;max-width:290px}
+.us-page .notice {margin:12px 0;padding:10px 14px;background:var(--surface-alt);border:1px solid var(--line);border-radius:10px}
+.us-page .notice ul {margin:0;padding-left:18px}
+.us-page .symbol {font-weight:700}.us-page .up {color:var(--up,var(--accent))}.us-page .down {color:var(--down,#bc5b51)}
+.us-page .marketgrid {display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:var(--section-gap);margin:var(--section-gap) 0}
+.us-page .marketgrid .card {margin:0}.us-page .metric {font-size:clamp(22px,3vw,32px);font-variant-numeric:tabular-nums;font-weight:650;letter-spacing:-.045em}
+.us-page .spark {display:block;width:100%;height:46px}.us-page .trend {stroke:var(--accent);fill:none;stroke-width:2px}
+.us-page .actions,.us-page .toolbar,.us-page .legend,.us-page .seg,.setup-strip {display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px}
+.us-page .actions,.us-page .toolbar,.us-page .seg {margin:12px 0}
+.us-page label {color:var(--muted);font-size:12px}.us-page .toolbar label,.us-page .formgrid label {display:grid;gap:5px}
+.us-page .formgrid {display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));align-items:end;gap:10px;margin:12px 0}
+.us-page input:not([type=checkbox]):not([type=range]),.us-page select {min-height:34px;max-width:100%;background:var(--surface-alt);border:1px solid var(--strong-line);color:var(--ink);border-radius:8px;padding:6px 9px;font:inherit}
+.us-page select {cursor:pointer}.us-page input[type=checkbox],.us-page input[type=range] {accent-color:var(--accent)}
+.us-page .check {display:flex;align-items:flex-start;gap:8px;margin:13px 0}
+.us-page .fieldlabel {display:block;color:var(--muted);margin:9px 0 4px}
+.us-page .reportform {max-width:690px}.us-page .scrolltable {max-height:64vh}
+.us-page .scrolltable thead {position:sticky;top:0;background:var(--surface);z-index:1}
+.us-page .table-scroll {max-width:100%;overflow:auto}.us-page .table-scroll th,.us-page .table-scroll td {white-space:nowrap}
+.us-page .sectorbar {width:110px;height:10px;vertical-align:middle}.us-page .groupdot {display:inline-block;width:9px;height:9px;margin-right:6px;border-radius:2px;background:#176b65}.us-page .fundcolor {background:#557dad}.us-page .othercolor {background:#9a7147}
+.us-page .fundmeta {padding:8px 0;border-bottom:1px solid var(--line)}.us-page .chartgrid {stroke:var(--line)}
+.us-page .charttext {font-size:12px;fill:var(--muted)}.us-page .chartline {fill:none;stroke-width:2.4;vector-effect:non-scaling-stroke}
+.us-page .comparisonchart {width:100%;height:auto;min-height:170px;max-height:460px}
+.us-page .seg button,.us-page [data-remove] {color:var(--ink);border:1px solid var(--line);background:var(--surface-alt);border-radius:7px;padding:6px 10px}
+.us-page .seg button[aria-pressed=true] {color:var(--accent);border-color:var(--accent)}
+.us-page .legend label,.us-page .scrubber {display:inline-flex;align-items:center;gap:7px}.us-page .scrubber input {width:min(35vw,320px)}
+.us-page .chartfoot {display:block;margin:6px 0 15px}
+.us-page code {font:12px ui-monospace,monospace;overflow-wrap:anywhere}
+.setup-strip {border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);padding:12px var(--panel-space);margin:0 0 var(--section-gap);justify-content:space-between;font-size:13px}
+@media(max-width:650px){.us-page .formgrid{grid-template-columns:1fr}.us-page .marketgrid{grid-template-columns:1fr}.us-page .table-scroll table {display:table}.us-page .table-scroll tr {display:table-row}.us-page .table-scroll td,.us-page .table-scroll th{display:table-cell}}

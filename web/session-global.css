@@ -1,0 +1,21 @@
+.global-board {overflow:hidden}
+.global-regions {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:0 clamp(12px,2vw,24px) 18px;gap:clamp(12px,1.8vw,25px)}
+.global-region {min-width:0}
+.global-region header {padding:9px 0 12px;border-bottom:1px solid var(--line)}
+.global-region h3,.institutional-flows h3 {font-size:.94rem;margin:0;color:var(--ink)}
+.global-region header small,.global-identity small,.institutional-flows small {font-size:.72rem;color:var(--muted);line-height:1.4}
+.global-quote {display:grid;grid-template-columns:minmax(0,1fr) minmax(24px,42px) auto;align-items:center;gap:7px;text-decoration:none;color:var(--ink);padding:11px 0;border-bottom:1px solid var(--line);min-height:62px}
+.global-quote:hover .global-identity b,.global-quote:focus-visible .global-identity b {color:var(--accent);text-decoration:underline;text-underline-offset:3px}
+.global-identity,.global-numbers {display:grid;gap:2px;min-width:0}
+.global-identity b,.global-numbers b {font-size:.84rem;line-height:1.25}
+.global-numbers {text-align:right;font-variant-numeric:tabular-nums}
+.global-numbers span {font-size:.73rem;font-weight:650}
+.world-spark {width:100%;height:26px;color:var(--accent);opacity:.85}
+.institutional-flows {margin:0 clamp(12px,2vw,24px) 16px;padding:12px 16px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;background:color-mix(in srgb,var(--accent) 5%,transparent);border:1px solid var(--line);border-radius:14px}
+.institutional-flows header {align-self:center}
+.institutional-flows>div {display:flex;flex-wrap:wrap;align-items:center;align-content:center;justify-content:space-between;gap:5px 12px}
+.institutional-flows>div>span {display:grid}
+.institutional-flows b,.institutional-flows strong {font-size:.83rem}
+@media(max-width:1390px){.global-regions{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:1000px){.institutional-flows{grid-template-columns:1fr 1fr}.institutional-flows header{grid-column:1/-1}}
+@media(max-width:560px){.global-regions,.institutional-flows{grid-template-columns:1fr}.institutional-flows>div+div{border-top:1px solid var(--line);padding-top:8px}.global-quote{grid-template-columns:1fr 64px .7fr;min-height:52px}}
