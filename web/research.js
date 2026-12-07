@@ -196,7 +196,7 @@ function position(state,row,model,session) {
   const accounts = new Map(model.selected.map(account=>[account.number,account]));
   const converted=row.valuationUnitFactor!==1;
   const positions = row.positions.map(p=>[
-    'Portfolio '+p.account,state.privateMode?'••':quantity(p.qty),
+    e(accounts.get(p.account)?.label||'Portfolio'),state.privateMode?'••':quantity(p.qty),
     ...(converted?[state.privateMode?'••':quantity(p.qty*row.valuationUnitFactor)]:[]),
     privateCash(state,Number.isFinite(p.cost_value)&&p.qty>0?openUnitCost(p)/(p.qty*row.valuationUnitFactor):null,{...cashOpts,maxDigits:4}),
     privateCash(state,p.cost_value,cashOpts),cash(p.cmp,{...cashOpts,maxDigits:4}),
@@ -207,7 +207,7 @@ function position(state,row,model,session) {
   const trades = row.positions.flatMap(p=>accounts.get(p.account).trades.filter(t=>t.isin===row.isin).map(t=>({...t,account:p.account})))
     .sort((a,b)=>(parseDate(b.date)||0)-(parseDate(a.date)||0));
   return '<section class="card"><header class="card-head"><div><h2>Current positions</h2><p>Units from the custody snapshot · saved market marks</p></div></header>'+
-    table(['Portfolio','Custody units',...(converted?['Current equivalent units']:[]),'Avg buy / current unit','Amount invested',row.asset==='Equity'?'Custody valuation mark':'NAV','Market value','Open P&L','XIRR','Mark date'],positions)+
+    table(['Portfolio','Custody units',...(converted?['Current equivalent units']:[]),'Avg buy / current unit','Amount invested',row.asset==='Equity'||row.navType==='ETF'?'Market mark':'NAV','Market value','Open P&L','XIRR','Mark date'],positions)+
     (row.averageCoverage<.99999?'<p class="small-note">† Average buy price uses only units with a recorded cost.</p>':'')+
     row.positions.flatMap(p=>(p.costEvidence?.actions??[]).filter(action=>action.allocation!=null).map(action=>
       '<p class="small-note">Portfolio '+p.account+' uses '+num(action.allocation)+'% of the original recorded cost. '+
@@ -215,17 +215,17 @@ function position(state,row,model,session) {
     '</section>'+returnBasis(state,row,model,session)+
     (row.realizedRecords.length?'<section class="card"><header class="card-head"><div><h2>Reported realized P&L</h2><p>Broker reports · '+privateCash(state,row.reportedRealized,{signed:true})+'</p></div></header>'+
       table(['Portfolio','Sale date','Basis','Realized P&L'],row.realizedRecords.map(r=>[e(r.account),when(r.date),privateCash(state,r.basis),privateCash(state,r.gain,{signed:true})]),session,'security-gains')+'</section>':'')+
-    (row.fundStatement?'<section class="card"><header class="card-head"><div><h2>Fund statement</h2><p>26 Jun 2026 · Portfolio '+row.account+'</p></div></header>'+
+    (row.fundStatement?'<section class="card"><header class="card-head"><div><h2>Fund statement</h2><p>'+e(row.fundStatement.date?when(row.fundStatement.date):'Brokerage statement')+' · '+e(accounts.get(row.account)?.label||'Portfolio')+'</p></div></header>'+
       '<div class="research-metrics inner-metrics">'+stat('Invested',privateCash(state,row.fundStatement.invested))+
       stat('Statement value',privateCash(state,row.fundStatement.value))+stat('Reported XIRR',pct(row.fundStatement.xirr,2,true))+
       stat('Reported return',pct(row.fundStatement.absolute,1,true))+'</div></section>':'')+
-    (row.asset==='Equity'?'<section class="card"><header class="card-head"><div><h2>Statement-era tax lots</h2><p>March 2025 brokerage records · '+lots.length+' lots</p></div></header>'+
+    ('<section class="card"><header class="card-head"><div><h2>Open cost lots</h2><p>Dated brokerage records · '+lots.length+' lots</p></div></header>'+
     (lots.length?table(['Portfolio','Broker date','Units','Recorded rate','Recorded lot cost','Term','Event','Statement P&L'],lots.map(l=>[
-      'Portfolio '+l.account,e(l.date),state.privateMode?'••':num(l.qty),privateCash(state,l.rate,{...cashOpts,maxDigits:4}),
-      privateCash(state,l.rate*l.qty,cashOpts),e(l.term),e(l.corp),privateCash(state,l.gl,{signed:true})]),session,'tax-lots'):empty('No archived tax lots'))+'</section>'+
+      e(accounts.get(l.account)?.label||'Portfolio'),e(l.date),state.privateMode?'••':num(l.qty),privateCash(state,l.rate,{...cashOpts,maxDigits:4}),
+      privateCash(state,l.rate*l.qty,cashOpts),e(l.term),e(l.corp),privateCash(state,l.gl,{signed:true})]),session,'tax-lots'):empty('No dated open cost lots in the available records'))+'</section>'+
     '<section class="card"><header class="card-head"><div><h2>Recorded trades</h2><p>Imported brokerage activity</p></div></header>'+
-    (trades.length?table(['Portfolio','Date','Side','Units','Price','Amount'],trades.map(t=>['Portfolio '+t.account,e(t.date),
-      t.bs==='B'?'Buy':'Sell',state.privateMode?'••':num(t.qty),cash(t.rate,cashOpts),privateCash(state,t.value)]),session,'security-trades'):empty('No trades in the archived ledger'))+'</section>':'');
+    (trades.length?table(['Portfolio','Date','Side','Units','Price','Amount'],trades.map(t=>[e(accounts.get(t.account)?.label||'Portfolio'),e(t.date),
+      t.bs==='B'?'Buy':'Sell',state.privateMode?'••':num(t.qty),cash(t.rate,cashOpts),privateCash(state,t.value)]),session,'security-trades'):empty('No matching trades in the available activity'))+'</section>');
 }
 
 
