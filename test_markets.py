@@ -2,13 +2,44 @@ import datetime as dt
 import json
 from pathlib import Path
 import tempfile
+import threading
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 import markets as m
 
 
 class MarketTests(unittest.TestCase):
+    def test_yfinance_fallback_after_public_endpoint_rate_limit(self):
+        now, start = dt.datetime.now(m.UTC), dt.date(2020, 1, 1)
+        limited = threading.Event()
+        throttle = HTTPError(m.CHART, 429, "rate limit", None, None)
+        with patch.object(m, "_chart", side_effect=throttle) as primary, \
+                patch.object(m, "_yf_chart", return_value={"price": 50, "quote_source": "Yahoo Finance via yfinance"}) as fallback:
+            self.assertEqual(50, m._price_chart("SPY", start, now, limited)["price"])
+            self.assertEqual(50, m._price_chart("VOO", start, now, limited)["price"])
+        primary.assert_called_once_with("SPY", start, now)
+        self.assertEqual(2, fallback.call_count)
+
+    def test_yfinance_sectors_fund_weights_and_valuation(self):
+        holdings = SimpleNamespace(iterrows=lambda: iter([("TEST", {"Name": "Test", "Holding Percent": .25})]))
+        fund = SimpleNamespace(asset_classes={"stockPosition": .8, "bondPosition": .1, "cashPosition": .05},
+                               sector_weightings={"technology": .5, "financial_services": .5}, top_holdings=holdings)
+        ticker = SimpleNamespace(funds_data=fund, get_info=lambda: {
+            "symbol": "TEST", "quoteType": "EQUITY", "sector": "Technology", "trailingPE": 23.4,
+        })
+        with patch.object(m, "_yf_ticker", return_value=ticker):
+            profile = m._yf_profile("TEST", "2026-12-04")
+            allocation = m._yf_fund_weights("TEST", "2026-12-04", {"TEST": "Information Technology"})
+        self.assertEqual(("stock", "Information Technology", 23.4),
+                         (profile["profile_type"], profile["profile_sector"], profile["pe"]))
+        self.assertAlmostEqual(.4, allocation["sector_weights"]["Information Technology"])
+        self.assertAlmostEqual(.95, sum(allocation["sector_weights"].values()))
+        self.assertIsNone(allocation["sector_as_of"])
+        self.assertEqual(25, allocation["fund_holdings"]["holdings"][0]["weight"])
+
     def test_close_and_adjusted_returns_use_separate_price_series(self):
         asset = m._base("SPY")
         asset["history"] = [
@@ -73,7 +104,8 @@ class MarketTests(unittest.TestCase):
             asset = m._base("SPY")
             asset.update(date="2026-01-05", price=10, history=[{"date": "2026-01-05", "close": 10, "adjusted": 10}])
             m._write(temp, {"assets": {"SPY": asset}, "errors": [], "refreshed_at": None})
-            with patch.object(m, "_get", side_effect=OSError("offline")):
+            with patch.object(m, "_get", side_effect=OSError("offline")), \
+                    patch.object(m, "_yf_ticker", side_effect=ValueError("offline")):
                 updated = m.refresh_market(temp, ["SPY"])
             self.assertEqual(updated["assets"]["SPY"]["price"], 10)
             self.assertIn("SPY: public feed connection failed (using 2026-01-05).", updated["errors"])

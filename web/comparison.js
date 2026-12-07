@@ -5,7 +5,7 @@ import {pageHeader} from './views.js';
 import {researchPoints} from './research.js';
 import {attachChartMeasure} from './chart-measure.js';
 
-const horizons = [['3','3M'],['6','6M'],['12','1Y'],['36','3Y'],['all','Available history']];
+const horizons = [['day','1D'],['1','1M'],['3','3M'],['6','6M'],['12','1Y'],['36','3Y'],['60','5Y'],['all','Available history']];
 const and = (dates, label) => dates.map(date => when(date)).join(label);
 const palette = ['#b9dc9c','#84bdec','#fab885'];
 const lightPalette = ['#416e35','#365d96','#a55221'];
@@ -65,11 +65,12 @@ export function matchObservedDates(series, requested, through) {
   const maps = series.map(item => new Map(item.points.filter(point => point[0] <= through && Number.isFinite(point[1]) && point[1] > 0)
     .map(point => [point[0],point[1]])));
   const availableThrough = maps.map(map=>[...map.keys()].sort().at(-1)).filter(Boolean).sort()[0] ?? through;
-  const requestedStart = requested==='all' ? '' : monthsBefore(availableThrough,Number(requested));
+  const requestedStart = ['all','day'].includes(requested) ? '' : monthsBefore(availableThrough,Number(requested));
   const latestBreak = series.flatMap(item=>item.breakDates??[]).filter(day=>day<=availableThrough).sort().at(-1) ?? '';
   const start = requestedStart>latestBreak?requestedStart:latestBreak;
-  const shared = [...maps[0].keys()].filter(day=>day>=start && day<=availableThrough &&
+  let shared = [...maps[0].keys()].filter(day=>day>=start && day<=availableThrough &&
     maps.every(map=>map.has(day))).sort();
+  if(requested==='day') shared=shared.slice(-2);
   const first = maps.map(map=>map.get(shared[0]));
   return {points:shared.map(day=>{
     const prices = maps.map(map=>map.get(day));

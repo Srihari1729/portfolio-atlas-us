@@ -287,19 +287,13 @@ def refresh_session(cache_dir, market, symbols=()):
 
 
 def _chart_research(symbol, asset, long=False):
-    points = [[p["date"],p["close"],p.get("adjusted"),p.get("volume")] for p in asset.get("history",[])]
-    source = "Yahoo Finance daily closes"
-    dividends = []
     if long:
-        data = _chart(symbol,{"period1":0,"period2":int(time.time()),"interval":"1d","events":"div,splits","includeAdjustedClose":"true"})
-        q = data["indicators"]["quote"][0]
-        adj = (data["indicators"].get("adjclose") or [{}])[0].get("adjclose") or []
-        vol = q.get("volume") or []
-        day_end = (asset.get("date") or dt.datetime.now(UTC).date().isoformat())
-        points = [[markets._day(stamp), c, adj[i] if i<len(adj) else None, vol[i] if i<len(vol) else None]
-                  for i,(stamp,c) in enumerate(zip(data["timestamp"],q["close"])) if markets._positive(c) and markets._day(stamp)<=day_end]
-        dividends = [[markets._day(d["date"]),d["amount"]] for d in data.get("events",{}).get("dividends",{}).values()
-                     if markets._positive(d.get("amount")) and markets._day(d["date"])<=day_end]
+        now = dt.datetime.now(UTC)
+        start = markets._months_before(now.date(), 120) - dt.timedelta(days=10)
+        asset = markets._price_chart(symbol, start, now)
+    points = [[p["date"],p["close"],p.get("adjusted"),p.get("volume")] for p in asset.get("history",[])]
+    source = asset.get("quote_source", "Yahoo Finance") + " daily closes"
+    dividends = sorted([day, amount] for day, amount in (asset.get("dividends") or {}).items())
     if not points:
         raise ValueError("Price history is unavailable.")
     return {"points":points,"source":source,"currency":"USD","dividends":dividends}
@@ -319,6 +313,25 @@ def _financials(symbol):
     if not metrics:
         raise ValueError("No annual USD statements returned.")
     return {"metrics":metrics,"source":"Yahoo Finance annual financials"}
+
+
+def _yf_financials(symbol):
+    try:
+        ticker = markets._yf_ticker(symbol)
+        if ticker.get_info().get("financialCurrency") != "USD":
+            raise ValueError("no USD statements")
+        metrics = {}
+        for frame in (ticker.get_income_stmt(), ticker.get_balance_sheet(), ticker.get_cash_flow()):
+            for key in set(frame.index) & METRICS.keys():
+                values = {stamp.date().isoformat(): float(value) for stamp, value in frame.loc[key].items()
+                          if isinstance(value, (int, float)) and math.isfinite(value)}
+                if values:
+                    metrics[METRICS[key]] = values
+        if metrics:
+            return {"metrics": metrics, "source": "Yahoo Finance annual financials via yfinance"}
+    except Exception as error:
+        raise ValueError("yfinance annual statements are unavailable") from error
+    raise ValueError("yfinance annual statements are unavailable")
 
 
 def _filings(symbol):
@@ -394,11 +407,14 @@ def research(cache_dir, market, symbol, kind, refresh=False):
         if kind=="chart":
             data=_chart_research(provider,asset,True)
         elif kind=="financials":
-            data=_financials(provider)
+            data=_safe(lambda:_financials(provider), None) or _yf_financials(provider)
         elif kind=="news":
             data=_news(symbol,asset.get("name"))
         else:
-            data=asset.get("fund_holdings") or markets._fund_weights(symbol,asset.get("asset_type")=="fund",asset.get("exchange")).get("fund_holdings")
+            data=asset.get("fund_holdings") or _safe(
+                lambda: markets._fund_weights(symbol,asset.get("asset_type")=="fund",asset.get("exchange")).get("fund_holdings"), None)
+            if not data:
+                data=markets._yf_fund_weights(symbol,dt.date.today().isoformat(),{}).get("fund_holdings")
             if not data:
                 raise ValueError("No published constituents returned.")
         data["savedAt"]=time.time()

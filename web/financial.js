@@ -39,6 +39,8 @@ function ratios(row, metrics, latest, prior) {
   return '<div class="two-grid ratio-grid">'+
     ratioCard('Valuation','Saved price or market cap against the stated earnings or fiscal measure',[
       ['Trailing P/E',multiple(row.pe>0?row.pe:null),trailingDate+' · trailing earnings'],
+      ['Forward P/E',multiple(row.forwardPE>0?row.forwardPE:null),'Yahoo Finance consensus earnings'],
+      ['Issuer dividend yield',pct(row.issuerDividendYield,2),'Published issuer yield'],
       ['Price / annual EPS',multiple(row.cmp>0?ratio(row.cmp,eps):null),'Snapshot price ÷ last full-year diluted EPS'],
       ['Price / book',multiple(row.mcap>0?ratio(row.mcap,book):null),'Saved market cap ÷ year-end book equity'],
       ['Price / sales',multiple(row.mcap>0?ratio(row.mcap,revenue):null),'Saved market cap ÷ annual revenue'],

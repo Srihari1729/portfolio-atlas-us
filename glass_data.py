@@ -110,6 +110,12 @@ def _tape(profile, broker, positions, assets, overrides):
         tape.append({"date": day, "kind": kind, "symbol": sym, "label": sym or ("Bank transfer" if kind in ("deposit","withdrawal") else "Account cash activity"),
                      "amount": amount, "quantity": qty, "rate": rate, "account": account,
                      "source": source, "venue": "Robinhood"})
+    for payment in ledger.cash_income(profile)["entries"]:
+        if payment["source"] == "Entered locally" and not payment.get("covered_by_report"):
+            kind = payment["kind"]
+            add(payment["date"], kind, payment.get("symbol") or "", payment["amount"], None, None, "Entered locally")
+            tape[-1]["label"] = ("Cash interest" if kind == "interest" else
+                                 (payment.get("symbol") or "Unassigned security") + " dividend")
     # The report uniquely establishes bank flows and non-trade cash events.
     if report_ok:
         for e in events:
@@ -125,6 +131,9 @@ def _tape(profile, broker, positions, assets, overrides):
             elif e.get("code") in ("CDIV", "DIV"):
                 add(e["date"], "dividend", e.get("instrument") or "", amount, None, None, "Activity report")
                 tape[-1]["label"] = (e.get("instrument") or "Unassigned security") + " dividend"
+            elif e.get("code") == "INT":
+                add(e["date"], "interest", "", amount, None, None, "Activity report")
+                tape[-1]["label"] = "Cash interest"
             else:
                 add(e["date"], "cash", "", amount, None, None, "Activity report")
         if report_trades:
@@ -136,7 +145,7 @@ def _tape(profile, broker, positions, assets, overrides):
             if f.get("fees") is not None:
                 tape[-1]["fees"] = f["fees"]
         return sorted(tape, key=lambda r: r["date"]), True, "broker"
-    return [], False, None
+    return sorted(tape, key=lambda r: r["date"]), False, None
 
 
 def _open_lots(symbol, pos, asset, tape, complete, day):
@@ -214,7 +223,8 @@ def _periods(asset, cutoff):
         return {}
     last = days[-1]
     end = date.fromisoformat(last)
-    result = {}
+    prior = days[-2]
+    result = {"1D": [(prices[last] / prices[prior] - 1) * 100, prior, last, "Adjusted close return"]}
     for key, months in (("1W", 0), ("1M", 1), ("3M", 3), ("6M", 6), ("1Y", 12), ("3Y", 36), ("5Y", 60), ("all", None)):
         target = end - timedelta(days=7) if months == 0 else _shift_months(end, months) if months else date.fromisoformat(days[0])
         i = bisect_right(days, target.isoformat()) - 1
@@ -266,7 +276,9 @@ def _holding(pos, asset, number, lots, asof, cost_source):
     fv = pos["market_value"]
     fund_xirr = (_xirr([(l["date"], l["qty"] * l["rate"]) for l in lots], marked, fv)
                  if marked and number == 2 and all(l["date"] and l["date"] <= marked for l in lots) else None)
-    cap = asset.get("market_cap")
+    cap = pos.get("market_cap") or asset.get("market_cap")
+    if lo is None or hi is None:
+        lo, hi = pos.get("week52_low"), pos.get("week52_high")
     return {"isin": sym, "symbol": sym, "name": pos["name"], "account": number,
             "asset": "Equity" if number == 1 else "MF/ETF", "usFundType": fund_type or ("Fund" if number == 2 else None),
             "usAssetType": pos["asset_type"], "sleeve": pos["sleeve"], "qty": qty, "cmp": cmp, "cur_value": fv,
@@ -274,9 +286,11 @@ def _holding(pos, asset, number, lots, asof, cost_source):
             "sector": pos["sector"], "live": bool(marked and cmp is not None and marked == asof),
             "snapshotAt": marked, "quoteDate": marked, "quoteSource": pos.get("price_source"),
             "previousClose": prior, "day_chg": impact, "navMove": move if number == 2 else None,
-            "pe": asset.get("pe"), "mcap": cap, "mcap_bucket": _cap_band(cap),
+            "pe": pos.get("pe") or asset.get("pe"), "mcap": cap, "mcap_bucket": _cap_band(cap),
+            "forwardPE": asset.get("forward_pe"), "issuerDividendRate": asset.get("dividend_rate"),
+            "issuerDividendYield": asset.get("dividend_yield"),
             "wk52_low": lo, "wk52_high": hi, "rangeDate": marked if lo is not None else None,
-            "fundamentalsDate": asset.get("fundamentals_date"), "valuationUnitFactor": 1,
+            "fundamentalsDate": pos.get("fundamentals_date") or asset.get("fundamentals_date"), "valuationUnitFactor": 1,
             "sector_as_of": pos.get("sector_as_of"), "sector_source": pos.get("sector_source")}
 
 
@@ -358,8 +372,17 @@ def _scope_meta(scope, analysis, positions, assets, account_for):
             weight = value / invested if invested and invested > 0 else None
             sectors.append({"sector": name, **columns, "value": value, "weight": weight, "invested_weight": weight})
         sectors.sort(key=lambda s: -s["value"])
+    fund_sectors = []
+    for row in rows:
+        if row["market_value"] is None or (row["asset_type"] not in ("etf", "fund", "index_fund") and row["sleeve"] != "index_funds"):
+            continue
+        parts = ledger._sector_parts(row, assets.get(row["symbol"], {}))
+        fund_sectors.append({"symbol": row["symbol"], "asof": row.get("sector_as_of"),
+                             "observed": row.get("sector_observed"), "source": row.get("sector_source"),
+                             "parts": [{"sector": name, "value": value} for name, _, value in parts]})
     return {"total": total, "invested": invested, "pricedValue": priced, "available": available, "unpriced": missing,
-            "cash": cash, "positions": len(rows), "sectorRows": sectors, "accountXirr": None, "actualHistory": []}
+            "cash": cash, "positions": len(rows), "sectorRows": sectors, "fundSectors": fund_sectors,
+            "accountXirr": None, "actualHistory": []}
 
 
 def _empty_account(n, indices, asof, close_date, stamp):

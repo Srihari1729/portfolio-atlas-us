@@ -139,7 +139,11 @@ function chartBody(state,row,research,data) {
     (equity?'<div class="research-metrics">'+stat('Trailing P/E',row.pe>0?fixed(row.pe,2)+'×':'—',row.peDate||row.fundamentalsDate?when(row.peDate??row.fundamentalsDate):'Saved observation')+
     stat('Market capitalization',cash(row.mcap),when(row.marketCapDate??row.fundamentalsDate))+
     stat('52-week high',cash(row.wk52_high,cashOpts),when(row.rangeDate??row.fundamentalsDate))+
-    stat('52-week low',cash(row.wk52_low,cashOpts),when(row.rangeDate??row.fundamentalsDate))+'</div>':'');
+    stat('52-week low',cash(row.wk52_low,cashOpts),when(row.rangeDate??row.fundamentalsDate))+'</div>':'')+
+    (data?.dividends?.length?'<section class="card"><header class="card-head"><div><h2>Issuer distributions</h2><p>Published per-share dividends on their ex-dividend dates</p></div></header>'+
+      '<div class="table-scroll"><table><thead><tr><th scope="col">Ex-dividend date</th><th scope="col">Amount per share</th></tr></thead><tbody>'+
+      data.dividends.slice(-8).reverse().map(([day,amount])=>'<tr><td>'+when(day)+'</td><td>'+cash(amount,cashOpts)+'</td></tr>').join('')+
+      '</tbody></table></div></section>':'');
 }
 
 function xirrStrip(points,data,breaks) {

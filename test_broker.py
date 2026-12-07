@@ -12,6 +12,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import broker
+import server
 
 
 class Reply(io.BytesIO):
@@ -137,8 +138,10 @@ class BrokerTests(unittest.TestCase):
                 patch("builtins.input", return_value="2"), patch("sys.stdout", new_callable=io.StringIO) as output:
             directory = Path(tmp)
             broker.sync(directory)
-            snapshot_path = directory / "broker.json"
+            snapshot_path, = (directory / broker.SNAPSHOTS).glob("*.json")
             data = json.loads(snapshot_path.read_text())
+            active = json.loads((directory / broker.ACTIVE_ACCOUNT).read_text())
+            self.assertEqual(data["account_key"], active["account_key"])
             self.assertEqual(data["account"], "••••9876")
             self.assertEqual(data["cash"], 12.5)
             self.assertEqual(50, data["positions"][0]["market_value"])
@@ -152,11 +155,52 @@ class BrokerTests(unittest.TestCase):
             self.assertEqual(1.5, data["realized"][0]["gain"])
             self.assertEqual(40, data["tax_lots"]["TEST"][0]["cost"])
             self.assertEqual(2, remote_calls.count("get_equity_positions"))
-            contents = "".join(f.read_text() for f in directory.iterdir()) + output.getvalue()
+            contents = "".join(f.read_text() for f in directory.rglob("*.json")) + output.getvalue()
             for secret in (chosen, "fixture-A-1234", transient, "fixture-refresh", "fixture-authorization-code", "fixture-rhs", "fixture-lot"):
                 self.assertNotIn(secret, contents)
             if broker.os.name == "posix":
                 self.assertEqual(0o600, snapshot_path.stat().st_mode & 0o777)
+
+    def test_one_sign_in_syncs_both_accounts_and_switches_profiles(self):
+        accounts = [{"account_number": "fixture-A-1234"}, {"account_number": "fixture-B-9876"}]
+        session = SimpleNamespace(initialize=lambda: None, read=lambda _: {"accounts": accounts})
+        keys = {"fixture-A-1234": "accountA", "fixture-B-9876": "accountB"}
+
+        def snapshot(_, number, salt, rhs):
+            return {"account_key": keys[number], "account": broker.masked(number),
+                    "as_of": "2025-08-04T14:00:00Z", "positions": [], "warnings": [],
+                    "cash": 10 if number == "fixture-A-1234" else 20}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            legacy = snapshot(None, "fixture-A-1234", None, None)
+            broker.private_json(directory / "broker.json", {**legacy, "cash": 5})
+            with patch.object(broker, "authorize", return_value=("fixture-token", "salt")) as login, \
+                    patch.object(broker, "Session", return_value=session), patch.object(broker, "snapshot", side_effect=snapshot), \
+                    patch("builtins.input", return_value="all"), patch("sys.stdout", new_callable=io.StringIO):
+                broker.sync(directory)
+            login.assert_called_once_with(directory.resolve(), False)
+
+            with patch.object(server, "DATA", directory):
+                state = server.state()
+                self.assertEqual("accountA", state["account_key"])
+                self.assertEqual(10, state["broker"]["cash"])
+                self.assertEqual(["accountA", "accountB"], [a["key"] for a in state["accounts"]])
+                server.change("/api/plan", {"account_key": "accountA", "symbol": "SPY",
+                                            "amount": 10, "frequency": "Monthly"})
+                server.change("/api/income", {"account_key": "accountA", "action": "rate", "rate": 3.25})
+                server.change("/api/income", {"account_key": "accountA", "action": "payment", "date": "2025-08-04",
+                                              "kind": "interest", "amount": 2.35})
+                self.assertEqual(2.35, server.state()["income"]["totals"]["interest"])
+                server.change("/api/account", {"account_key": "accountA", "selected_account": "accountB"})
+                state = server.state()
+                self.assertEqual("accountB", state["account_key"])
+                self.assertEqual(20, state["broker"]["cash"])
+                self.assertEqual({}, state["plans"])
+                self.assertEqual({"apy": None, "rate_observed": None, "entries": [], "totals": {}}, state["income"])
+                with self.assertRaises(server.AccountChanged):
+                    server.core("accountA")
+                self.assertNotIn("accounts", server.state(include_accounts=False))
 
     def test_write_and_unmarked_tool_refused(self):
         session = broker.Session("fixture")

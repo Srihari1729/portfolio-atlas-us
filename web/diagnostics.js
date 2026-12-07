@@ -11,7 +11,7 @@ const moment = (a,b) => {
 };
 const ratio = (a,b) => b>1e-12 ? a/b : null;
 const msDay = 86400000;
-const periods = [['1','1Y'],['3','3Y'],['5','5Y']];
+const periods = [['.25','3M'],['.5','6M'],['1','1Y'],['3','3Y'],['5','5Y']];
 
 export function pairedMarks(points, risk, benchmark, start, minimum) {
   const available = new Map(benchmark.points.filter(p=>p[1]>0).map(p=>[p[0],p[1]]));

@@ -3,16 +3,18 @@ import {attachChartMeasure} from './chart-measure.js';
 import {matchesQuery,rowWindow,rowCount,searchField} from './rows.js';
 import {pageHeader, tabs} from './views.js';
 import {activityGroups, activityKinds, activityNavigator, activityPreview, coverageLabel, dayDetails, moneyExact, totals} from './history-activity.js';
+import {chartRanges} from './model.js';
 
-const ranges = [['30D','30D'],['3M','3M'],['6M','6M'],['1Y','1Y'],['5Y','5Y'],['all','All time']];
+const ranges = [...chartRanges.map(range=>[range,range]),['all','All time']];
 const shortDate = day => when(day,{day:'numeric',month:'short'});
-const months = {'3M':3,'6M':6,'1Y':12,'5Y':60};
+const months = {'1M':1,'3M':3,'6M':6,'1Y':12,'3Y':36,'5Y':60};
 const millis = day => Date.parse(day+'T00:00:00Z');
 
 function fromDate(asof, range) {
   if (range === 'all') return '0000-01-01';
   const d = new Date(millis(asof));
   if (range === '30D') d.setUTCDate(d.getUTCDate()-29);
+  else if (range === '1D') d.setUTCDate(d.getUTCDate()-7);
   else {
     const day=d.getUTCDate();
     d.setUTCDate(1);
@@ -36,7 +38,10 @@ function money(state, amount, options) {
 function historyWindow(state, data) {
   const asof = data.portfolioAsOf ?? data.asof ?? '';
   if (state.historyRange==='ledger') return data.tradeCoverage || data.cashCoverage || ['',asof];
-  return asof ? [fromDate(asof,state.historyRange),asof] : ['',''];
+  if (!asof) return ['',''];
+  const points=data.scopes?.[state.scope]?.points || [];
+  const previous=points.filter(point=>point.date<=asof).at(-2);
+  return [state.historyRange==='1D' && previous ? previous.date : fromDate(asof,state.historyRange),asof];
 }
 
 export function historyPage(state,model,data) {

@@ -20,6 +20,7 @@ from functools import lru_cache
 from urllib.parse import parse_qs, urlsplit
 
 import analytics
+import broker as robinhood
 import markets
 import glass_data
 from offline import offline_html
@@ -38,6 +39,11 @@ LOCK = threading.RLock()
 TOKEN = secrets.token_urlsafe(32)
 JOBS = {"market": {"busy": False}, "broker": {"busy": False}}
 MAX_BODY = 20 * 1024 * 1024
+ACCOUNT_KEY = re.compile(r"[a-zA-Z0-9_-]{8,128}")
+
+
+class AccountChanged(ValueError):
+    pass
 
 
 def read_data(name, default):
@@ -59,14 +65,40 @@ def write_data(name, value):
     os.replace(f.name, DATA / name)
 
 
+@lru_cache(maxsize=32)
+def broker_snapshot(path, stamp):
+    if stamp is None:
+        return None
+    broker = read_data(path, None)
+    if broker is not None:
+        key = broker.get("account_key") if isinstance(broker, dict) else None
+        if not isinstance(key, str) or not ACCOUNT_KEY.fullmatch(key):
+            raise ValueError("The saved broker snapshot is invalid. Sync Robinhood again.")
+    return broker
+
+
+def broker_accounts():
+    accounts = {}
+    legacy = DATA / "broker.json"
+    if snapshot := broker_snapshot(legacy, file_stamp(legacy)):
+        accounts[snapshot["account_key"]] = snapshot
+    for path in sorted((DATA / robinhood.SNAPSHOTS).glob("*.json")):
+        if snapshot := broker_snapshot(path, file_stamp(path)):
+            if snapshot["account_key"] != path.stem:
+                raise ValueError("The saved broker snapshot is invalid. Sync Robinhood again.")
+            accounts[path.stem] = snapshot
+    return accounts
+
+
+def active_account(accounts):
+    preferred = read_data(robinhood.ACTIVE_ACCOUNT, {}).get("account_key")
+    return preferred if preferred in accounts else next(iter(accounts), "report")
+
+
 def account():
-    broker = read_data("broker.json", None)
-    if broker is None:
-        return "report", None
-    key = broker.get("account_key", "")
-    if not re.fullmatch(r"[a-zA-Z0-9_-]{8,128}", key):
-        raise ValueError("The saved broker snapshot is invalid. Sync Robinhood again.")
-    return key, broker
+    accounts = broker_accounts()
+    key = active_account(accounts)
+    return key, accounts.get(key)
 
 
 def settings(key):
@@ -75,10 +107,12 @@ def settings(key):
 
 def symbols_for(profile, broker):
     events = profile.get("activity", {}).get("events", [])
+    fills = (broker or {}).get("fills", [])
     symbols = {e["symbol"] for e in events if e["symbol"]}
     symbols.update(p["symbol"] for p in (broker or {}).get("positions", []))
+    symbols.update(f["symbol"] for f in fills)
     symbols.update(profile["plans"])
-    dates = [e["date"] for e in events] + [f["date"] for f in (broker or {}).get("fills", [])]
+    dates = [e["date"] for e in events] + [f["date"] for f in fills]
     return sorted(symbols), min(dates, default=None)
 
 
@@ -116,22 +150,31 @@ def state_data(key, broker, profile, market):
     purchase = analytics.purchase_comparison((broker or {}).get("fills", []), market,
                                              as_of=(broker or {}).get("as_of"),
                                              fills_complete=(broker or {}).get("fills_complete", False))
+    replay = analytics.trade_replay((broker or {}).get("fills", []), market,
+                                    as_of=(broker or {}).get("as_of"),
+                                    fills_complete=(broker or {}).get("fills_complete", False),
+                                    positions=positions)
     broker_summary = None
     if broker:
         broker_summary = {k: broker.get(k) for k in ("as_of", "account", "cash", "total_value", "warnings")}
         broker_summary["fills"] = [f for f in broker.get("fills", []) if f.get("recurring")][-1500:]
     events = activity.get("events", [])
-    return {"account_key": key, "broker": broker_summary, "analysis": analysis, "purchase": purchase, "plans": profile["plans"],
+    return {"account_key": key, "broker": broker_summary, "analysis": analysis, "purchase": purchase,
+            "trade_replay": replay, "income": analytics.cash_income(profile), "plans": profile["plans"],
             "overrides": profile["overrides"], "jobs": jobs, "market": {k: market.get(k) for k in ("as_of", "pulse", "etfs", "errors", "warnings")},
             "report": {"count": len(events), "complete": profile.get("complete", False), "through": profile.get("through"),
                        "from": events[0]["date"] if events else None, "to": events[-1]["date"] if events else None,
                        "issues": activity.get("issues", [])}}
 
 
-def state():
+def state(include_accounts=True):
     with LOCK:
-        key, broker = account()
-        return state_data(key, broker, settings(key), market_data())
+        accounts = broker_accounts()
+        key = active_account(accounts)
+        result = state_data(key, accounts.get(key), settings(key), market_data())
+        if include_accounts:
+            result["accounts"] = [{"key": k, "label": b["account"]} for k, b in accounts.items()]
+        return result
 
 
 @lru_cache(maxsize=1)
@@ -145,19 +188,22 @@ def cached_core(key, profile_stamp, broker_stamp, market_stamp):
     return glass_data.glass_core(us, market, profile, broker)
 
 
-def core():
+def core(expected_account=None):
     with LOCK:
         key, _ = account()
-        return cached_core(key, file_stamp(DATA / ("profile-" + key + ".json")), file_stamp(DATA / "broker.json"),
+        if expected_account is not None and expected_account != key:
+            raise AccountChanged("The active account changed. Reload the page.")
+        snapshot_stamp = (file_stamp(DATA / robinhood.SNAPSHOTS / (key + ".json")), file_stamp(DATA / "broker.json"))
+        return cached_core(key, file_stamp(DATA / ("profile-" + key + ".json")), snapshot_stamp,
                            market_stamp())
 
 
-def private_copy():
+def private_copy(expected_account=None):
     import glass_research
     with LOCK:
-        data = core()
+        data = core(expected_account)
         market = market_data()
-        us = state()
+        us = state(include_accounts=False)
         payloads = {route: data[name] for route, name in CORE_ROUTES.items()}
         payloads.update({"/api/state": us, "/api/session-market": glass_research.session_market(DATA / "market", market)})
         for position in us["analysis"]["positions"]:
@@ -183,22 +229,36 @@ def start_job(name, work):
     threading.Thread(target=run, daemon=True).start()
 
 
+def refresh_market_job(symbols=(), start=None):
+    def refresh():
+        result = markets.refresh_market(DATA / "market", symbols=symbols, start_date=start)
+        if not any(row["price"] is not None for row in result["pulse"]):
+            return "Market prices are unavailable. Try again later."
+        import glass_research
+        glass_research.refresh_session(DATA / "market", result, symbols=symbols)
+        covered = sum(row["price"] is not None for row in result["pulse"])
+        return f"Market refresh finished. {covered} of {len(result['pulse'])} Market Pulse instruments have prices."
+    start_job("market", refresh)
+
+
 def change(route, body):
     with LOCK:
-        key, broker = account()
+        accounts = broker_accounts()
+        key = active_account(accounts)
         if body.get("account_key") != key:
             raise ValueError("The active account changed. Reload the page before saving.")
+        if route == "/api/account":
+            target = body.get("selected_account")
+            if not isinstance(target, str) or target not in accounts:
+                raise ValueError("Choose a synced brokerage account.")
+            write_data(robinhood.ACTIVE_ACCOUNT, {"account_key": target})
+            return {"ok": True}
         profile = settings(key)
         if route == "/api/market":
-            symbols, start = symbols_for(profile, broker)
-            def refresh():
-                result = markets.refresh_market(DATA / "market", symbols=symbols, start_date=start)
-                if not result.get("as_of"):
-                    return "Market prices are unavailable. Try again later."
-                import glass_research
-                glass_research.refresh_session(DATA / "market", result, symbols=symbols)
-                return "Market refresh finished."
-            start_job("market", refresh)
+            coverage = [symbols_for(settings(k), b) for k, b in (accounts or {key: None}).items()]
+            symbols = sorted({symbol for tickers, _ in coverage for symbol in tickers})
+            start = min((day for _, day in coverage if day), default=None)
+            refresh_market_job(symbols, start)
         elif route == "/api/broker":
             if not sys.stdin.isatty():
                 raise ValueError("Open a terminal in the app folder and run python3 broker.py (Windows: py -3 broker.py). Then reload.")
@@ -206,7 +266,7 @@ def change(route, body):
                 result = subprocess.run([sys.executable, str(ROOT / "broker.py")], cwd=ROOT)
                 if result.returncode:
                     raise ValueError("Robinhood sync did not finish. See the launcher terminal for details.")
-                return "Broker snapshot updated."
+                return "Selected Robinhood accounts updated."
             start_job("broker", sync)
         elif route == "/api/activity":
             if not isinstance(body.get("csv"), str) or type(body.get("complete")) is not bool:
@@ -222,6 +282,34 @@ def change(route, body):
             if through > date.today() or any(event["date"] > through.isoformat() for event in parsed["events"]):
                 raise ValueError("The report end date must cover the activity and cannot be in the future.")
             profile.update(activity=parsed, complete=body["complete"], through=through.isoformat())
+            write_data("profile-" + key + ".json", profile)
+        elif route == "/api/income":
+            income = profile.setdefault("income", {"entries": []})
+            action = body.get("action")
+            if action == "rate":
+                rate = body.get("rate")
+                if rate is not None and (type(rate) not in (int, float) or not math.isfinite(rate) or not 0 <= rate <= 100):
+                    raise ValueError("Enter an APY between 0 and 100 percent.")
+                income.update(apy=rate, rate_observed=date.today().isoformat() if rate is not None else None)
+            elif action == "remove":
+                income["entries"] = [row for row in income["entries"] if row["id"] != body.get("id")]
+            elif action == "payment":
+                amount, kind = body.get("amount"), body.get("kind")
+                symbol = str(body.get("symbol") or "").strip().upper()
+                try:
+                    day = date.fromisoformat(body.get("date", ""))
+                except (ValueError, TypeError):
+                    raise ValueError("Choose the payment date shown in Robinhood.") from None
+                if day > date.today() or kind not in ("dividend", "interest") or type(amount) not in (int, float) or (
+                        not math.isfinite(amount) or not .01 <= amount <= 100000000):
+                    raise ValueError("Choose an income type, a past or present date, and a positive USD amount.")
+                if symbol and (kind != "dividend" or not analytics.SYMBOL.fullmatch(symbol)):
+                    raise ValueError("Use a valid ticker for dividends and leave the ticker blank for cash interest.")
+                entry = {"date": day.isoformat(), "kind": kind, "amount": round(amount, 2), "symbol": symbol or None}
+                if not any(all(row[field] == value for field, value in entry.items()) for row in income["entries"]):
+                    income["entries"].append({"id": secrets.token_hex(12), **entry})
+            else:
+                raise ValueError("Choose a valid income action.")
             write_data("profile-" + key + ".json", profile)
         elif route in ("/api/sleeve", "/api/plan"):
             symbol = str(body.get("symbol", "")).upper().strip()
@@ -294,21 +382,24 @@ class Handler(BaseHTTPRequestHandler):
             filename, mime = WEB[route]
             return self.send_data(200, (ASSETS / filename).read_bytes(), mime)
         try:
+            expected_account = self.headers.get("X-Atlas-Account")
             if route == "/api/state":
                 return self.send_data(200, state())
             if route in CORE_ROUTES:
-                return self.send_data(200, core()[CORE_ROUTES[route]])
+                return self.send_data(200, core(expected_account)[CORE_ROUTES[route]])
             if route == "/api/session-market":
                 import glass_research
                 return self.send_data(200, glass_research.session_market(DATA / "market", market_data()))
             if route == "/api/offline":
-                return self.send_data(200, private_copy(), "text/html")
+                return self.send_data(200, private_copy(expected_account), "text/html")
             research = re.fullmatch(r"/api/research/([A-Z0-9.\-]{1,16})/(chart|financials|news|composition)", route)
             if research:
                 import glass_research
                 symbol, kind = research.groups()
                 return self.send_data(200, glass_research.research(DATA / "market", market_data(), symbol, kind,
                                       refresh=parse_qs(url.query).get("refresh") == ["1"]))
+        except AccountChanged as e:
+            return self.send_data(409, {"error": str(e)})
         except (ValueError, OSError, KeyError, TypeError) as e:
             print("Could not serve", route.split("/")[1], type(e).__name__, file=sys.stderr)
             return self.send_data(422, {"error": "Could not read the local data. Check coverage or sync again."})
@@ -345,6 +436,10 @@ def main():
         raise SystemExit("Port 4207 is unavailable. Use the existing launcher, or set ATLAS_PORT to another port.") from e
     url = f"http://127.0.0.1:{server.server_port}/#key={TOKEN}"
     print("Portfolio Atlas US is running on this computer. Keep this window open.\n" + url, flush=True)
+    stamp = market_stamp()[0]
+    if stamp is None or time.time() - stamp[0] / 1e9 > 6 * 60 * 60:
+        with LOCK:
+            refresh_market_job()  # On launch, only the built-in public catalog is sent.
     if not args.no_browser:
         webbrowser.open(url)
     try:

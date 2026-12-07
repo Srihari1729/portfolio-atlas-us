@@ -6,6 +6,7 @@ import {by} from './model.js';
 export const kinds = {
   buy:'Buy',sell:'Sell',deposit:'Deposit',withdrawal:'Withdrawal',lot:'Open purchase lot',
   transfer:'Off-market transfer',opening:'Opening stock',action:'Corporate action',cash:'Cash activity',
+  dividend:'Dividend',interest:'Cash interest',
 };
 const tradeKinds = new Set(['buy','sell']);
 const bankKinds = new Set(['deposit','withdrawal']);

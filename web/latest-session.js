@@ -1,5 +1,5 @@
 import {cash, empty, escape as e, ink, pct, shortName, svg, ticker, when} from './format.js';
-import {by, inRange, percent, sum} from './model.js';
+import {by, chartRanges, inRange, percent, sum} from './model.js';
 import {pageHeader, tabs} from './views.js';
 import {pairedMarks} from './diagnostics.js';
 import {renderChart} from './chart.js';
@@ -101,7 +101,7 @@ function comparisonSeries(model,markets,history,range) {
   const index=markets['S&P 500'];
   if (!data?.risk?.length || !index?.points?.length) return [];
   // Start just before the requested chart window, then rebase at its first matched close.
-  const points = data.points.filter(p=>p.date<=model.date).slice(-100);
+  const points = data.points.filter(p=>p.date<=model.date);
   const {connected}=pairedMarks(points,data.risk,index,'',95);
   if(connected.at(-1)?.date!==model.date) return [];
   let level=100;
@@ -123,7 +123,7 @@ function comparisonPanel(state,model,markets,history) {
     '<div class="chart ss-chart" id="session-comparison-chart"></div><footer class="card-foot"><span>'+when(first[0])+' – '+when(last[0])+'</span>'+
     '<span>Matched closing prices · minimum 95% value coverage</span></footer>' : empty(state.historyStatus==='loading'?'Loading closing prices…':'Comparable closing prices unavailable');
   return '<article class="card ss-chart-panel"><header class="card-head"><div><h2>Basket vs S&P 500</h2><p>Cumulative price return on the fixed custody basket, including funds</p></div>'+
-    tabs('session-range',[['1W','1W'],['1M','1M'],['3M','3M']],state.sessionRange)+'</header>'+content+'</article>';
+    tabs('session-range',chartRanges.map(range=>[range,range]),state.sessionRange)+'</header>'+content+'</article>';
 }
 
 export function mountSessionChart(main,state,model,markets,history) {

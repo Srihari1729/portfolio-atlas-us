@@ -1,5 +1,5 @@
 import {cash, empty, escape as e, fixed, ink, nameOf, num, pct, quantity, shortName, svg, ticker, when} from './format.js';
-import {annualize, grouped, parseDate, percent, sum} from './model.js';
+import {annualize, chartRanges, grouped, parseDate, percent, sum} from './model.js';
 import {seriesChange} from './chart.js';
 import {monthsBefore, overviewReturns} from './attribution.js';
 import {matchesQuery, rowWindow, rowCount, searchField} from './rows.js';
@@ -8,7 +8,7 @@ import {valuationHero, largestHoldings} from './overview-glass.js';
 import {estimateExposure,exposurePanel} from './portfolio-exposure.js';
 
 const arrow = svg('ArrowUpRight',14);
-export const ranges = ['1M','3M','6M','1Y','3Y','5Y'];
+export const ranges = chartRanges;
 const mark = (s,k) => s === k ? 'true' : 'false';
 const action = (id,label,icon='ArrowRight',cls='quiet') => '<button class="'+cls+'" data-action="'+id+'">'+e(label)+svg(icon,15)+'</button>';
 export const tabs = (type,options,selected) => '<div class="seg" role="group" aria-label="'+e(type.replaceAll('-',' '))+'">'+options.map(([key,label]) =>
@@ -27,6 +27,7 @@ const PAGE = {
   compare:['Compare holdings','Security comparison'],
   stocks:['Stocks','Individual stocks'], funds:['Index funds & SIP','Index funds & recurring investments'],
   sectors:['Sector weights','Portfolio sector weights'],benchmarks:['Benchmark replay','Benchmark replay'],
+  replay:['S&P 500 trade replay','S&P 500 trade replay'], income:['Cash & dividends','Cash interest & dividends'],
   pulse:['Market pulse','US Market Pulse'],etfs:['ETF explorer','ETF performance'],connection:['Connection','Robinhood connection'],
   index:['Holdings index','Holdings index'],
   heatmaps:['Heatmaps','Portfolio heatmaps'],
@@ -41,13 +42,13 @@ const PAGE = {
 export const title = page => PAGE[page][1];
 
 export function nav(state, model) {
-  const icons = {stocks:'Layers',funds:'ChartNoAxesCombined',sectors:'ChartPie',benchmarks:'ChartLine',pulse:'Activity',etfs:'Grid2X2',connection:'ShieldCheck',overview:'LayoutDashboard',session:'Newspaper',history:'ChartLine',holdings:'Layers',index:'List',compare:'ArrowUpRight',heatmaps:'Grid2X2',allocation:'ChartPie',
+  const icons = {stocks:'Layers',funds:'ChartNoAxesCombined',sectors:'ChartPie',benchmarks:'ChartLine',replay:'ChartLine',income:'Landmark',pulse:'Activity',etfs:'Grid2X2',connection:'ShieldCheck',overview:'LayoutDashboard',session:'Newspaper',history:'ChartLine',holdings:'Layers',index:'List',compare:'ArrowUpRight',heatmaps:'Grid2X2',allocation:'ChartPie',
     performance:'ChartNoAxesCombined',diagnostics:'Activity',valuation:'Landmark',activity:'Activity',watchlist:'Bookmark',sources:'Database'};
   const item = key => '<button class="nav-item" data-action="page" data-value="'+key+'" '+(state.page===key?'aria-current="page"':'')+'>'+svg(icons[key])+e(PAGE[key][0])+(key==='watchlist'&&state.watch.size?'<span class="nav-count">'+state.watch.size+'</span>':'')+'</button>';
   return '<div class="brand"><span class="brand-logo" aria-hidden="true"><svg width="27" height="27" viewBox="0 0 32 32" fill="none"><path d="M4 23.5 15.9 5.8 28 23.5l-8.8-3.7-3.3-5.2-4.2 6.3L4 23.5Z" fill="currentColor"/><path d="m6.5 25.4 9.4-3.7 9.6 3.7" stroke="currentColor" opacity=".65" stroke-width="1.6" stroke-linecap="round"/></svg></span><div><strong>Portfolio Atlas</strong><span>Glass III · US</span></div><button class="icon drawer-close" data-action="close-menu" aria-label="Close navigation">'+svg('X')+'</button></div>'+
-    '<nav aria-label="Workspace"><div class="nav-heading">Portfolio</div>'+['overview','session','holdings','stocks','funds','allocation','sectors','performance','history','benchmarks'].map(item).join('')+
+    '<nav aria-label="Workspace"><div class="nav-heading">Portfolio</div>'+['overview','session','holdings','stocks','funds','allocation','sectors','performance','history','benchmarks','replay'].map(item).join('')+
     '<div class="nav-heading">Research</div>'+['pulse','etfs','heatmaps','valuation','diagnostics','index','compare','watchlist'].map(item).join('')+
-    '<div class="nav-heading">Records</div>'+['activity','sources','connection'].map(item).join('')+'</nav>'+
+    '<div class="nav-heading">Records</div>'+['activity','income','sources','connection'].map(item).join('')+'</nav>'+
     '<div class="sidebar-foot"><span class="status-dot"></span><div><b>Local workspace</b><span>'+e(model.scopeLabel)+'</span></div>'+svg('ShieldCheck',17)+'</div>';
 }
 
@@ -380,6 +381,29 @@ function allocationPositions(state,model) {
     rowCount(matches.length,'positions')+'</article>';
 }
 
+function sectorContributions(state,model) {
+  const rows=(model.us?.sectorRows??[]).filter(row=>row.direct>0||row.fund>0);
+  if(!rows.length) return '<article class="card">'+head('Sector exposure across holdings')+
+    empty('Sector exposure is unavailable','Refresh market data after syncing your holdings.')+'</article>';
+  const max=Math.max(...rows.map(row=>row.direct+row.fund));
+  const funds=model.us?.fundSectors??[];
+  return '<article class="card">'+head('Sector exposure across holdings','Direct stock value plus your share of each fund’s underlying sector allocation')+
+    '<div class="allocation-sector-legend"><span><i class="groupdot"></i>Direct stocks</span><span><i class="groupdot fundcolor"></i>Through funds</span></div>'+
+    '<div class="table-scroll"><table><thead><tr>'+['Sector','Exposure','Direct stocks','Through funds','Combined'].map(h=>'<th scope="col">'+h+'</th>').join('')+
+    '</tr></thead><tbody>'+rows.map(row=>{
+      const direct=row.direct/max*100, indirect=row.fund/max*100;
+      const contributors=funds.flatMap(fund=>fund.parts.filter(part=>part.sector===row.sector&&part.value>0)
+        .map(part=>({fund,value:part.value}))).sort((a,b)=>b.value-a.value);
+      const details=contributors.length?'<details class="exposure-sources"><summary>'+contributors.length+' fund contribution'+
+        (contributors.length===1?'':'s')+'</summary><ul>'+contributors.map(({fund,value})=>
+        '<li><span>'+sourceLink(fund.source,fund.symbol)+' · '+(fund.asof?'as of '+when(fund.asof):
+          fund.observed?'retrieved '+when(fund.observed):'coverage unavailable')+'</span><b>'+valueText(state,value)+'</b></li>').join('')+'</ul></details>':'';
+      return '<tr><th scope="row">'+e(row.sector)+details+'</th><td><svg viewBox="0 0 100 9" class="sectorbar" aria-hidden="true">'+
+        '<rect x="0" width="'+direct+'" height="9" fill="#176b65"/><rect x="'+direct+'" width="'+indirect+'" height="9" fill="#557dad"/></svg></td>'+
+        '<td>'+valueText(state,row.direct)+'</td><td>'+valueText(state,row.fund)+'</td><td>'+valueText(state,row.direct+row.fund)+'</td></tr>';
+    }).join('')+'</tbody></table></div><footer class="card-foot"><span>Unclassified includes exposure without a usable sector breakdown. Fixed income and fund-held cash appear when disclosed.</span></footer></article>';
+}
+
 export function allocation(state,model) {
   const curve=[1,5,10,20,50,100].filter(n=>n<model.rows.length);
   const sector=(model.us?.sectorRows??[]).find(row=>row.sector===state.scenarioSector);
@@ -394,12 +418,13 @@ export function allocation(state,model) {
     {name:'Mutual funds & ETFs',value:model.fundValue,count:model.funds.length,action:'asset',key:'MF/ETF'},
   ];
   if (Number.isFinite(model.us?.cash) && model.us.cash>0) assets.push({name:'Cash',value:model.us.cash,count:1,action:'page',key:'connection'});
+  const equitySectors=grouped(model.equity.filter(row=>row.usAssetType==='stock'||row.sleeve==='stocks'),'sector');
   const breakdown = {
-    sector:['Equity sectors','Share of equity value',model.sector,'sector'],
     cap:['Market capitalization','Share of equity value',model.cap,'allocation-cap'],
     funds:['Fund types','Share of fund and ETF value',model.fundTypes,'allocation-fund'],
   };
-  const [title,detail,groups,drill]=breakdown[state.allocationBy];
+  const selected=state.allocationBy==='funds'?'funds':'cap';
+  const [title,detail,groups,drill]=breakdown[selected];
   const concentration='<article class="card">'+head('Cumulative concentration','Share of portfolio value held in the largest positions')+
     '<div class="concentration-bars">'+curve.map(n=>{const weight=sum(model.rows.slice(0,n),'weight');return '<div><span>Top '+n+'</span><i><i style="width:'+weight+'%"></i></i><b>'+pct(weight,1)+'</b></div>';}).join('')+'</div></article>';
   return pageHeader(state)+
@@ -407,8 +432,11 @@ export function allocation(state,model) {
     stat('Largest position',pct(top?.weight,2),e(shortName(top)))+stat('Effective holdings',fixed(model.effective,1),'Inverse of squared portfolio weights')+
     stat('Equity P/E',fixed(model.pe,1)+'×',pct(model.peCoverage,0)+' of equity value covered')+'</div>'+
     '<div class="allocation-panels">'+allocationDonut(state,model,assets,'Asset mix','Share of total portfolio value','asset')+concentration+'</div>'+
+    allocationDonut(state,model,equitySectors.map(group=>({...group,action:'sector'})),
+      'Direct equity sectors','Share of directly held individual equity value','equity-sectors')+
+    sectorContributions(state,model)+
     allocationDonut(state,model,groups.map(group=>({...group,action:drill})),title,detail,'segments',
-      tabs('allocation-by',[['sector','Sector'],['cap','Market cap'],['funds','Fund type']],state.allocationBy))+
+      tabs('allocation-by',[['cap','Market cap'],['funds','Fund type']],selected))+
     '<article class="card scenario">'+head('Stress test','Immediate price shock on direct and fund exposures')+
       '<div class="scenario-tools">'+select('scenario-sector',[['all','Invested positions'],...(model.us?.sectorRows??[]).filter(r=>r.sector!=='Cash').map(r=>[r.sector,r.sector])],state.scenarioSector,'Sector to stress')+
       '<output id="scenario-shock" for="shock">'+pct(state.scenarioShock,0,true)+'</output></div>'+

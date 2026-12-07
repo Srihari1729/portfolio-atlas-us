@@ -22,7 +22,9 @@
 .us-page .reportform {max-width:690px}.us-page .scrolltable {max-height:64vh}
 .us-page .scrolltable thead {position:sticky;top:0;background:var(--surface);z-index:1}
 .us-page .table-scroll {max-width:100%;overflow:auto}.us-page .table-scroll th,.us-page .table-scroll td {white-space:nowrap}
-.us-page .sectorbar {width:110px;height:10px;vertical-align:middle}.us-page .groupdot {display:inline-block;width:9px;height:9px;margin-right:6px;border-radius:2px;background:#176b65}.us-page .fundcolor {background:#557dad}.us-page .othercolor {background:#9a7147}
+.sectorbar {width:110px;height:10px;vertical-align:middle}.groupdot {display:inline-block;width:9px;height:9px;margin-right:6px;border-radius:2px;background:#176b65}.groupdot.fundcolor {background:#557dad}.groupdot.othercolor {background:#9a7147}
+.allocation-sector-legend {display:flex;flex-wrap:wrap;gap:8px 14px;padding:0 var(--panel-space) 12px;color:var(--muted);font-size:12px}
+.us-page #income-rate,.us-page #income-payment {align-items:end}
 .us-page .fundmeta {padding:8px 0;border-bottom:1px solid var(--line)}.us-page .chartgrid {stroke:var(--line)}
 .us-page .charttext {font-size:12px;fill:var(--muted)}.us-page .chartline {fill:none;stroke-width:2.4;vector-effect:non-scaling-stroke}
 .us-page .comparisonchart {width:100%;height:auto;min-height:170px;max-height:460px}

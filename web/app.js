@@ -21,7 +21,7 @@ const main = $('#main');
 const researchDialog = $('#research');
 const searchDialog = $('#search-dialog');
 const appearanceDialog = $('#appearance-dialog');
-const pages = {stocks:usPage,funds:usPage,sectors:usPage,benchmarks:usPage,pulse:usPage,etfs:usPage,connection:usPage,overview,session:latestSession,history:historyPage,holdings:(s,m)=>holdings(s,m),index:holdingIndex,heatmaps,allocation,valuation,performance,diagnostics,activity,watchlist:(s,m)=>holdings(s,m,true),compare:comparePage,sources};
+const pages = {stocks:usPage,funds:usPage,sectors:usPage,benchmarks:usPage,replay:usPage,income:usPage,pulse:usPage,etfs:usPage,connection:usPage,overview,session:latestSession,history:historyPage,holdings:(s,m)=>holdings(s,m),index:holdingIndex,heatmaps,allocation,valuation,performance,diagnostics,activity,watchlist:(s,m)=>holdings(s,m,true),compare:comparePage,sources};
 const embedded = document.querySelector('#atlas-data');
 const fallbackPage = embedded?.dataset.start || 'heatmaps';
 const releaseId=document.querySelector('meta[name=atlas-release]')?.content;
@@ -75,7 +75,9 @@ async function get(url,{refresh=false}={}) {
   const key=pinned.href;
   if(requests.has(key)) return requests.get(key);
   const request=(async()=>{
-    const response=await fetch(pinned,{headers:{'X-Atlas-Session':sessionStorage.getItem('atlas-session')||''},signal:AbortSignal.timeout(url.startsWith('/api/research/')?70000:60000)});
+    const headers={'X-Atlas-Session':sessionStorage.getItem('atlas-session')||'', 'X-Atlas-Account':document.documentElement.dataset.account};
+    const response=await fetch(pinned,{headers,signal:AbortSignal.timeout(url.startsWith('/api/research/')?70000:60000)});
+    if(response.status===409) location.reload();
     if(!response.ok) throw new Error('Local API returned '+response.status);
     return response.json();
   })();

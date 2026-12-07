@@ -32,6 +32,8 @@ TOKEN = "https://api.robinhood.com/oauth2/token/"
 CALLBACK_PORT = 53746
 CALLBACK_HOST = f"127.0.0.1:{CALLBACK_PORT}"
 CALLBACK = f"http://{CALLBACK_HOST}/callback"
+SNAPSHOTS = "broker-accounts"
+ACTIVE_ACCOUNT = "broker-active.json"
 READS = frozenset({
     "get_accounts", "get_equity_positions", "get_portfolio", "get_equity_quotes",
     "get_equity_orders", "get_equity_tradability", "get_equity_fundamentals",
@@ -332,6 +334,16 @@ def symbol(row):
     return value
 
 
+def security_type(row):
+    kinds = {"equity": "stock", "stock": "stock", "common_stock": "stock", "cs": "stock",
+             "adr": "stock", "reit": "stock", "etf": "ETF", "exchange_traded_fund": "ETF",
+             "mutual_fund": "fund", "mutualfund": "fund", "fund": "fund"}
+    for key in ("security_type", "instrument_type", "type"):
+        if kind := kinds.get(str(row.get(key) or "").strip().lower().replace(" ", "_")):
+            return kind
+    return None
+
+
 def fill_date(fill, stamp):
     if fill.get("trade_date"):
         return date.fromisoformat(fill["trade_date"]).isoformat()
@@ -377,16 +389,20 @@ def masked(account):
     return "••••" + account[-4:]
 
 
-def select_account(session):
+def select_accounts(session, all_accounts=False):
     accounts = rows_of(session.read("get_accounts"), "accounts")
     if not accounts or any(not isinstance(a.get("account_number"), str) or len(a["account_number"]) <= 4 for a in accounts):
         raise BrokerError("No selectable brokerage accounts were returned.")
+    if all_accounts:
+        return accounts, True
     for i, account in enumerate(accounts, 1):
         kind = re.sub("[^a-zA-Z0-9_ -]", "", str(account.get("brokerage_account_type", "")))[:32]
         print(f"  {i}. {kind or 'Brokerage'} {masked(account['account_number'])}")
-    selection = input("Choose the account number in the list (1, 2, …): ").strip()
+    selection = input("Choose an account number from the list, or type all: ").strip().lower()
+    if selection == "all":
+        return accounts, True
     if selection.isdecimal() and 1 <= int(selection) <= len(accounts):
-        return accounts[int(selection) - 1]
+        return [accounts[int(selection) - 1]], False
     raise BrokerError("No account selected. Run sync again when ready.")
 
 
@@ -503,7 +519,7 @@ def snapshot(session, account, salt, rhs=None):
             continue
         positions[ticker] = {"symbol": ticker, "name": ticker, "quantity": qty,
                              "average_cost": number(row.get("average_buy_price")),
-                             "security_type": None, "broker_sector": None,
+                             "security_type": security_type(row), "broker_sector": row.get("sector"),
                              "price": None, "price_as_of": None, "market_value": None}
     warnings = []
     symbols = sorted(positions)
@@ -532,10 +548,18 @@ def snapshot(session, account, salt, rhs=None):
                     if pos and tool == "get_equity_tradability":
                         name = row.get("name") or row.get("simple_name") or pos["symbol"]
                         pos["name"] = name
-                        if re.search(r"\bETF\b|exchange.traded fund", name, re.I):
-                            pos["security_type"] = "ETF"
+                        kind = security_type(row)
+                        if kind or re.search(r"\bETF\b|exchange.traded fund", name, re.I):
+                            pos["security_type"] = kind or "ETF"
                     elif pos:
-                        pos["broker_sector"] = row.get("sector") or None
+                        pos["broker_sector"] = row.get("sector") or pos["broker_sector"]
+                        pos["security_type"] = security_type(row) or pos["security_type"]
+                        for target, field in (("pe", "pe_ratio"), ("market_cap", "market_cap"),
+                                              ("week52_low", "low_52_weeks"), ("week52_high", "high_52_weeks")):
+                            try:
+                                pos[target] = number(row.get(field))
+                            except BrokerError:
+                                continue  # Optional data must not prevent the holdings sync.
 
     totals = {}
     if "get_portfolio" in session.tools:
@@ -564,7 +588,7 @@ def snapshot(session, account, salt, rhs=None):
             "fills": history, "fills_complete": complete, "warnings": list(dict.fromkeys(warnings))}
 
 
-def sync(directory, renew=False):
+def sync(directory, renew=False, all_accounts=False):
     directory = directory.expanduser().resolve()
     source = Path(__file__).resolve().parent
     if directory == source or source in directory.parents:
@@ -572,18 +596,35 @@ def sync(directory, renew=False):
     token, salt = authorize(directory, renew)
     session = Session(token)
     session.initialize()
-    selected = select_account(session)
-    data = snapshot(session, selected['account_number'], salt, selected.get('rhs_account_number'))
-    private_json(directory / "broker.json", data)
-    print(f"Saved {len(data['positions'])} positions from {data['account']}. Refresh the dashboard.")
-    for warning in data["warnings"]:
-        print(warning)
+    accounts, batch = select_accounts(session, all_accounts)
+    failures = []
+    for selected in accounts:
+        number = selected["account_number"]
+        try:
+            data = snapshot(session, number, salt, selected.get("rhs_account_number"))
+            key = data["account_key"]
+            private_json(directory / SNAPSHOTS / (key + ".json"), data)
+            if not batch:
+                private_json(directory / ACTIVE_ACCOUNT, {"account_key": key})
+        except (BrokerError, OSError) as error:
+            if not batch:
+                raise
+            failures.append(masked(number))
+            detail = str(error) if isinstance(error, BrokerError) else "Could not save the snapshot."
+            print(f"Account {masked(number)} could not be synced. {detail}", file=sys.stderr)
+            continue
+        print(f"Saved {len(data['positions'])} positions from {data['account']}. Refresh the dashboard.")
+        for warning in data["warnings"]:
+            print(warning)
+    if failures:
+        raise BrokerError(f"Sync did not update {len(failures)} of {len(accounts)} selected accounts. See the messages above.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="verify public Robinhood OAuth metadata without signing in")
     parser.add_argument("--register-again", action="store_true", help="replace a registration Robinhood no longer recognizes")
+    parser.add_argument("--all", action="store_true", help="sync all available Robinhood accounts in one sign-in")
     args = parser.parse_args()
     try:
         if args.check:
@@ -591,7 +632,7 @@ def main():
             print("Robinhood's public OAuth service supports this local client.")
         else:
             path = Path(os.environ.get("ATLAS_DATA_DIR") or "~/.portfolio-atlas-us")
-            sync(path, args.register_again)
+            sync(path, args.register_again, args.all)
     except (BrokerError, OSError, TimeoutError, EOFError, KeyboardInterrupt, ValueError, KeyError) as error:
         print(str(error) if isinstance(error, BrokerError) else "Sync interrupted or data unavailable. No new snapshot saved.",
               file=sys.stderr)

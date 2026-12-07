@@ -2,6 +2,7 @@
 !/.gitignore
 !/README.md
 !/BROKER.md
+!/requirements.txt
 !/*.py
 !/Open Portfolio Atlas.command
 !/Open Portfolio Atlas.bat

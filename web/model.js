@@ -182,6 +182,8 @@ export function treemap(items, width, height) {
   return rectangles;
 }
 
+export const chartRanges = ['1D','1M','3M','6M','1Y','3Y','5Y'];
+
 export function inRange(points, range, anchorStart=false) {
   if (!points.length || range === 'All') return points;
   if (range === '1D') return points.slice(-2);

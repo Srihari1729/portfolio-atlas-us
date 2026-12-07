@@ -118,7 +118,7 @@ def parse_activity(csv_text):
                 execution = _number(fields.get("price"))
                 if execution is not None and execution > 0:
                     event["unit_price"] = execution
-            elif code in ("DIV", "CDIV"):
+            elif code in ("DIV", "CDIV", "INT"):
                 event.update(code=code, instrument=instrument)
             events.append(event)
     except csv.Error as error:
@@ -136,10 +136,12 @@ def _asset_type(position, asset):
     if kind in ("stock", "index_fund", "fund", "etf", "bond"):
         return kind
     broker_type = (position.get("security_type") or position.get("asset_type") or "").lower()
-    if broker_type in ("stock", "adr", "cs", "common_stock", "common stock"):
+    if broker_type in ("stock", "equity", "adr", "reit", "cs", "common_stock", "common stock"):
         return "stock"
     if broker_type in ("etf", "fund", "index_fund"):
         return broker_type
+    if _sector_label(position.get("broker_sector")) in SECTORS:
+        return "stock"
     return "other"
 
 
@@ -386,6 +388,138 @@ def purchase_comparison(fills, market, as_of=None, *, fills_complete=False):
     return result
 
 
+def trade_replay(fills, market, as_of, *, fills_complete, positions=None):
+    """Match the cash committed or withdrawn by each equity execution."""
+    result = {"series": [], "issues": [], "trades": 0}
+    issues = result["issues"]
+    if not fills_complete:
+        issues.append("A complete Robinhood equity execution history is needed for the trade replay.")
+        return result
+    if not fills:
+        issues.append("Robinhood returned no executed stock or ETF trades for this account.")
+        return result
+    cutoff = (as_of or date.today().isoformat())[:10]
+    assets = market.get("assets", {})
+    prices = _prices(assets.get("SPY", {}), "adjusted", cutoff)
+    sessions = sorted(prices)
+    executions = []
+    for fill in sorted(fills, key=lambda row: (row.get("date") or "", row.get("timestamp") or "")):
+        day, symbol, side = fill.get("date"), fill.get("symbol"), fill.get("side")
+        quantity, price, fees = (_number(fill.get(k)) for k in ("quantity", "price", "fees"))
+        try:
+            day = date.fromisoformat(day).isoformat()
+        except (ValueError, TypeError):
+            day = None
+        if not day or day > cutoff or not isinstance(symbol, str) or not SYMBOL.fullmatch(symbol) or (
+                side not in ("buy", "sell") or quantity is None or quantity <= 0 or price is None or price <= 0):
+            issues.append("A Robinhood execution is missing a usable trade date, symbol, share count, or price.")
+            return result
+        direction = 1 if side == "buy" else -1
+        executions.append((day, symbol, quantity * direction, quantity * price * direction + (fees or 0)))
+    start = executions[0][0]
+    days = [day for day in sessions if day >= start]
+    if not days or _gap(start, days[0]) > 4 or any(_gap(a, b) > 7 for a, b in zip(days, days[1:])):
+        issues.append("SPY adjusted closing prices do not yet cover the full trade history. Refresh market data.")
+        return result
+    current = {} if positions is None else {row["symbol"]: _number(row.get("quantity")) for row in positions}
+    symbols = {symbol for _, symbol, _, _ in executions} | current.keys()
+    closes = {sym: _prices(assets.get(sym, {}), "close", cutoff) for sym in symbols}
+    try:
+        factors = {sym: _split_factors(assets.get(sym, {}), sym) for sym in symbols}
+    except ValueError as error:
+        issues.append(str(error))
+        return result
+    def adjusted_quantity(sym, day, amount):
+        split_days, suffix = factors[sym]
+        return amount * suffix[bisect_right(split_days, day)]
+
+    shares = defaultdict(float)
+    opening_value = 0.0
+    actual_gap = None
+    if positions is not None:
+        if any(quantity is None for quantity in current.values()):
+            actual_gap = "The Robinhood snapshot has an incomplete share balance."
+        else:
+            for sym, quantity in current.items():
+                shares[sym] = adjusted_quantity(sym, cutoff, quantity)
+            for day, sym, quantity, _ in executions:
+                shares[sym] -= adjusted_quantity(sym, day, quantity)
+            for sym, quantity in list(shares.items()):
+                if abs(quantity) <= SHARE_EPS:
+                    del shares[sym]
+                elif quantity < 0:
+                    actual_gap = f"{sym} has fewer shares in the Robinhood snapshot than the execution history implies."
+                elif (mark := closes[sym].get(days[0])) is None:
+                    actual_gap = f"{sym} is missing a price for its inferred opening shares on {days[0]}."
+                else:
+                    opening_value += quantity * mark
+    settled_open = len(shares) if not actual_gap else 0
+    units = opening_value / prices[days[0]] if settled_open else 0.0
+    settlement = committed = 0.0
+    index = 0
+    spy, actual, net = [], [], []
+    for day in days:
+        close = prices[day]
+        while index < len(executions) and executions[index][0] <= day:
+            trade_day, sym, quantity, amount = executions[index]
+            available = units * close + amount
+            # If a sale needs more than the fund is worth, record the funding
+            # gap as debt instead of creating a short SPY position.
+            units = max(0.0, available) / close
+            settlement += min(0.0, available)
+            committed += amount
+            shares[sym] += adjusted_quantity(sym, trade_day, quantity)
+            if shares[sym] < -SHARE_EPS:
+                actual_gap = actual_gap or f"{sym} has a sale without matching opening shares on {trade_day}."
+            index += 1
+        spy.append([day, round(units * close + settlement, 2)])
+        net.append([day, round(committed, 2)])
+        value = 0.0
+        for sym, quantity in shares.items():
+            if abs(quantity) <= SHARE_EPS:
+                continue
+            mark = closes[sym].get(day)
+            if mark is None:
+                actual_gap = actual_gap or f"{sym} is missing a closing price on {day}."
+                continue
+            value += quantity * mark
+        actual.append([day, round(value, 2)])
+    result.update(trades=index, shortfall=round(-settlement, 2), pending=len(executions)-index,
+                  opening_positions=settled_open, opening_value=round(opening_value, 2) if settled_open else None)
+    if actual_gap:
+        issues.append(f"Actual holdings history is incomplete. {actual_gap}")
+    else:
+        name = "Estimated actual holdings" if settled_open else "Actual traded holdings"
+        result["series"].append({"symbol": "ACTUAL", "name": name, "points": actual})
+    result["series"].extend([{"symbol": "SPY", "name": "S&P 500 · SPY", "points": spy},
+                             {"symbol": "NET", "name": "Net trade cash", "points": net}])
+    if index < len(executions):
+        issues.append("Executions after the latest SPY close will appear on the next available session.")
+    return result
+
+
+def cash_income(profile):
+    """Present confirmed ledger credits and separately entered local records."""
+    income = profile.get("income") or {}
+    entries = income.get("entries", [])
+    kinds = {"CDIV": "dividend", "DIV": "dividend", "INT": "interest"}
+    report = [{"date": row["date"], "kind": kinds[row["code"]], "symbol": row.get("instrument"),
+               "amount": row["amount"], "source": "Robinhood activity report"}
+              for row in profile.get("activity", {}).get("events", [])
+              if row.get("kind") == "cash" and row.get("code") in kinds]
+    def signature(row):
+        return row["date"], row["kind"], row.get("symbol") or "", row["amount"]
+    report_keys = {signature(row) for row in report}
+    rows = report + [{**row, "source": "Entered locally", "covered_by_report": signature(row) in report_keys}
+                     for row in entries]
+    return {"apy": income.get("apy"), "rate_observed": income.get("rate_observed"),
+            "entries": sorted(rows, key=lambda row: row["date"], reverse=True),
+            "totals": {kind: round(sum(row["amount"] for row in rows
+                                      if row["kind"] == kind and not row.get("covered_by_report")), 2)
+                       for kind in ("interest", "dividend")
+                       if any(row["kind"] == kind for row in rows)}}
+
+
 def analyze(positions, cash, activity, market, overrides=None, history_complete=False, as_of=None, broker_total=None):
     """Analyze an optional single-account snapshot and an optional activity report.
 
@@ -464,6 +598,12 @@ def analyze(positions, cash, activity, market, overrides=None, history_complete=
             "price_source": ("Robinhood" if mark_from_broker else "Market close") if value is not None else None,
             "average_cost": _number(p.get("average_cost")), "sector_as_of": asset.get("sector_as_of"),
             "sector_source": asset.get("sector_source"), "sector_weights": asset.get("sector_weights") or {},
+            "pe": _number(asset.get("pe")) or _number(p.get("pe")),
+            "market_cap": _number(asset.get("market_cap")) or _number(p.get("market_cap")),
+            "week52_low": _number(asset.get("week52_low")) or _number(p.get("week52_low")),
+            "week52_high": _number(asset.get("week52_high")) or _number(p.get("week52_high")),
+            "sector_observed": asset.get("sector_observed"),
+            "fundamentals_date": asset.get("fundamentals_date") or (price_date if p.get("pe") is not None else None),
         }
         rows.append(row)
         if value is not None:

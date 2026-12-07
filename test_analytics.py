@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from analytics import BENCHMARKS, analyze, parse_activity, purchase_comparison
+from analytics import BENCHMARKS, analyze, cash_income, parse_activity, purchase_comparison, trade_replay
 
 
 HEADER = "Activity Date,Process Date,Settle Date,Instrument,Description,Trans Code,Quantity,Price,Amount\n"
@@ -25,6 +25,33 @@ def market_data():
 
 
 class PortfolioTests(unittest.TestCase):
+    def test_trade_replay_matches_sale_proceeds_and_accounts_for_a_funding_gap(self):
+        fills = [{"date": "2024-01-05", "symbol": "UNIT", "side": "buy", "quantity": 10, "price": 10, "fees": 1},
+                 {"date": "2024-01-08", "symbol": "UNIT", "side": "sell", "quantity": 5, "price": 40, "fees": 2}]
+        result = trade_replay(fills, market_data(), "2024-01-09", fills_complete=True)
+        actual, spy, committed = (row["points"] for row in result["series"])
+        self.assertEqual([100, 60, 70], [row[1] for row in actual])
+        self.assertEqual([101, -46.5, -46.5], [row[1] for row in spy])
+        self.assertEqual([101, -97, -97], [row[1] for row in committed])
+        self.assertEqual(46.5, result["shortfall"])
+        self.assertEqual(2, result["trades"])
+
+    def test_trade_replay_seeds_both_paths_when_the_snapshot_implies_opening_shares(self):
+        fills = [{"date": "2024-01-05", "symbol": "UNIT", "side": "sell", "quantity": 2, "price": 10}]
+        result = trade_replay(fills, market_data(), "2024-01-09", fills_complete=True,
+                              positions=[{"symbol": "UNIT", "quantity": 3}])
+        self.assertEqual(1, result["opening_positions"])
+        self.assertEqual(50, result["opening_value"])
+        self.assertEqual([30, 36, 42], [row[1] for row in result["series"][0]["points"]])
+        self.assertEqual([30, 45, 90], [row[1] for row in result["series"][1]["points"]])
+
+    def test_cash_income_uses_recorded_payments_and_avoids_a_matching_import_twice(self):
+        activity = report("01/05/2024,,,UNIT,Dividend,CDIV,,,2.30", "01/08/2024,,,,Interest,INT,,,1.10")
+        local = {"id": "local-div", "date": "2024-01-05", "kind": "dividend", "symbol": "UNIT", "amount": 2.3}
+        data = cash_income({"activity": activity, "income": {"apy": 3.25, "entries": [local]}})
+        self.assertEqual({"interest": 1.1, "dividend": 2.3}, data["totals"])
+        self.assertEqual(3.25, data["apy"])
+        self.assertTrue(next(row for row in data["entries"] if row.get("id") == "local-div")["covered_by_report"])
     def setUp(self):
         self.market = market_data()
         self.events = report(

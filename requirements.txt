@@ -1,0 +1,2 @@
+# Optional market-data fallback and public issuer metadata
+yfinance>=1,<2
